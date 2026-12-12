@@ -1,12 +1,12 @@
 import logging
 import os
 import sys
-import requests
 import time
-import vk_api
-
-from dotenv import load_dotenv
 from http import HTTPStatus
+
+import requests
+import vk_api
+from dotenv import load_dotenv
 
 load_dotenv()
 
@@ -89,7 +89,19 @@ def get_api_answer(timestamp):
     return response.json()
 
 
-def check_response(response): ...
+def check_response(response):
+    """Проверяет ответ API на соответствие документации."""
+    if not isinstance(response, dict):
+        raise TypeError('Ответ API не является словарем.')
+
+    if 'homeworks' not in response:
+        raise KeyError('В ответе API отсутствует ключ "homeworks".')
+
+    if 'current_date' not in response:
+        raise KeyError('В ответе API отсутствует ключ "current_date".')
+
+    if not isinstance(response['homeworks'], list):
+        raise TypeError('Ключ "homeworks" в ответе API не является списком.')
 
 
 # def parse_status(homework):
@@ -113,8 +125,8 @@ def main():
 
     while True:
         try:
-            get_api_answer(timestamp)
-
+            response = get_api_answer(timestamp)
+            check_response(response)
         except Exception as error:
             message = f'Сбой в работе программы: {error}'
             logger.error(message)
