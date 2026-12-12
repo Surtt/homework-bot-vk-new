@@ -1,8 +1,12 @@
 import logging
 import os
 import sys
+import requests
+import time
+import vk_api
 
 from dotenv import load_dotenv
+from http import HTTPStatus
 
 load_dotenv()
 
@@ -33,6 +37,14 @@ class TokenError(Exception):
     """Ошибка отсутствия токена."""
 
 
+class ApiResponseError(Exception):
+    """Ошибка ответа API."""
+
+
+class EndpointError(Exception):
+    """Ошибка запроса к API."""
+
+
 def check_tokens():
     """Проверяет доступность переменных окружения."""
     tokens = {
@@ -57,7 +69,24 @@ def check_tokens():
 def send_message(vk, message): ...
 
 
-def get_api_answer(timestamp): ...
+def get_api_answer(timestamp):
+    """Делает запрос к API и возвращает ответ в виде словаря."""
+    try:
+        response = requests.get(
+            ENDPOINT,
+            headers=HEADERS,
+            params={'from_date': timestamp},
+            timeout=10,
+        )
+    except requests.RequestException as error:
+        raise ApiResponseError(f'Ошибка при запросе к API: {error}')
+
+    if response.status_code != HTTPStatus.OK:
+        raise EndpointError(
+            f'Эндпоинт {ENDPOINT} недоступен. '
+            f'Код ответа API: {response.status_code}'
+        )
+    return response.json()
 
 
 def check_response(response): ...
@@ -71,29 +100,26 @@ def check_response(response): ...
 
 def main():
     """Основная логика работы бота."""
-
     try:
         check_tokens()
     except TokenError as error:
         logger.critical(error)
         sys.exit('Программа принудительно остановлена.')
-    # ...
-    #
-    # # Создаем сессию для бота
-    # vk_session = ...
-    # vk = ...
-    # timestamp = int(time.time())
-    #
-    # ...
-    #
-    # while True:
-    #     try:
-    #         ...
-    #
-    #     except Exception as error:
-    #         message = f'Сбой в работе программы: {error}'
-    #         ...
-    #     ...
+
+    # Создаем сессию для бота
+    vk_session = vk_api.VkApi(token=VK_TOKEN)
+    vk = vk_session.get_api()
+    timestamp = int(time.time())
+
+    while True:
+        try:
+            get_api_answer(timestamp)
+
+        except Exception as error:
+            message = f'Сбой в работе программы: {error}'
+            logger.error(message)
+
+        time.sleep(RETRY_PERIOD)
 
 
 if __name__ == '__main__':
