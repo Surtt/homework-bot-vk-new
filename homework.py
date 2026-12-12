@@ -104,10 +104,23 @@ def check_response(response):
         raise TypeError('Ключ "homeworks" в ответе API не является списком.')
 
 
-# def parse_status(homework):
-#     ...
-#
-#     return f'Изменился статус проверки работы "{homework_name}". {verdict}'
+def parse_status(homework):
+    """Маппит статус работы на соответствующее сообщение для отправки."""
+    if 'homework_name' not in homework:
+        raise KeyError('В словаре homework отсутствует ключ "homework_name".')
+
+    if 'status' not in homework:
+        raise KeyError('В словаре homework отсутствует ключ "status".')
+
+    homework_name = homework.get('homework_name')
+    status = homework.get('status')
+
+    if status not in HOMEWORK_VERDICTS:
+        raise ValueError(f'Неизвестный статус работы: {status}')
+
+    verdict = HOMEWORK_VERDICTS[status]
+
+    return f'Изменился статус проверки работы "{homework_name}". {verdict}'
 
 
 def main():
@@ -127,6 +140,11 @@ def main():
         try:
             response = get_api_answer(timestamp)
             check_response(response)
+            homeworks = response['homeworks']
+            if homeworks:
+                message = parse_status(homeworks[0])
+                send_message(vk, message)
+            timestamp = response.get('current_date', timestamp)
         except Exception as error:
             message = f'Сбой в работе программы: {error}'
             logger.error(message)
