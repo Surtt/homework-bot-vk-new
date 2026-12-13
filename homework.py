@@ -1,5 +1,6 @@
 import logging
 import os
+import random
 import sys
 import time
 from http import HTTPStatus
@@ -27,7 +28,9 @@ HOMEWORK_VERDICTS = {
 }
 
 logging.basicConfig(
+    level=logging.DEBUG,
     format='%(asctime)s [%(levelname)s] %(message)s',
+    handlers=[logging.StreamHandler(sys.stdout)],
 )
 
 logger = logging.getLogger(__name__)
@@ -38,11 +41,11 @@ class TokenError(Exception):
 
 
 class ApiResponseError(Exception):
-    """Ошибка ответа API."""
+    """Ошибка запроса к API."""
 
 
 class EndpointError(Exception):
-    """Ошибка запроса к API."""
+    """Ошибка ответа API."""
 
 
 def check_tokens():
@@ -66,7 +69,18 @@ def check_tokens():
         )
 
 
-def send_message(vk, message): ...
+def send_message(vk, message):
+    """Отправляет сообщение пользователю в ВК."""
+    try:
+        vk.messages.send(
+            user_id=VK_USER_ID,
+            message=message,
+            random_id=random.randint(0, 100000),
+        )
+    except Exception as error:
+        logger.error(f'Сбой при отправке сообщения: {error}')
+    else:
+        logger.debug(f'Сообщение отправлено: {message}')
 
 
 def get_api_answer(timestamp):
@@ -136,6 +150,8 @@ def main():
     vk = vk_session.get_api()
     timestamp = int(time.time())
 
+    last_error_message = ''
+
     while True:
         try:
             response = get_api_answer(timestamp)
@@ -144,10 +160,16 @@ def main():
             if homeworks:
                 message = parse_status(homeworks[0])
                 send_message(vk, message)
+            else:
+                logger.debug('Нет новых статусов домашних работ.')
             timestamp = response.get('current_date', timestamp)
         except Exception as error:
             message = f'Сбой в работе программы: {error}'
             logger.error(message)
+
+            if message != last_error_message:
+                send_message(vk, message)
+                last_error_message = message
 
         time.sleep(RETRY_PERIOD)
 
