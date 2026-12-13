@@ -28,7 +28,9 @@ HOMEWORK_VERDICTS = {
 }
 
 logging.basicConfig(
+    level=logging.DEBUG,
     format='%(asctime)s [%(levelname)s] %(message)s',
+    handlers=[logging.StreamHandler(sys.stdout)],
 )
 
 logger = logging.getLogger(__name__)
@@ -39,11 +41,11 @@ class TokenError(Exception):
 
 
 class ApiResponseError(Exception):
-    """Ошибка ответа API."""
+    """Ошибка запроса к API."""
 
 
 class EndpointError(Exception):
-    """Ошибка запроса к API."""
+    """Ошибка ответа API."""
 
 
 def check_tokens():
@@ -75,7 +77,7 @@ def send_message(vk, message):
             message=message,
             random_id=random.randint(0, 100000),
         )
-    except (vk_api.exceptions.ApiError, requests.RequestException) as error:
+    except Exception as error:
         logger.error(f'Сбой при отправке сообщения: {error}')
     else:
         logger.debug(f'Сообщение отправлено: {message}')
@@ -148,6 +150,8 @@ def main():
     vk = vk_session.get_api()
     timestamp = int(time.time())
 
+    last_error_message = ''
+
     while True:
         try:
             response = get_api_answer(timestamp)
@@ -162,6 +166,10 @@ def main():
         except Exception as error:
             message = f'Сбой в работе программы: {error}'
             logger.error(message)
+
+            if message != last_error_message:
+                send_message(vk, message)
+                last_error_message = message
 
         time.sleep(RETRY_PERIOD)
 
