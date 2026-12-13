@@ -1,5 +1,6 @@
 import logging
 import os
+import random
 import sys
 import time
 from http import HTTPStatus
@@ -66,7 +67,18 @@ def check_tokens():
         )
 
 
-def send_message(vk, message): ...
+def send_message(vk, message):
+    """Отправляет сообщение пользователю в ВК."""
+    try:
+        vk.messages.send(
+            user_id=VK_USER_ID,
+            message=message,
+            random_id=random.randint(0, 100000),
+        )
+    except (vk_api.exceptions.ApiError, requests.RequestException) as error:
+        logger.error(f'Сбой при отправке сообщения: {error}')
+    else:
+        logger.debug(f'Сообщение отправлено: {message}')
 
 
 def get_api_answer(timestamp):
@@ -144,6 +156,8 @@ def main():
             if homeworks:
                 message = parse_status(homeworks[0])
                 send_message(vk, message)
+            else:
+                logger.debug('Нет новых статусов домашних работ.')
             timestamp = response.get('current_date', timestamp)
         except Exception as error:
             message = f'Сбой в работе программы: {error}'
