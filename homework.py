@@ -9,6 +9,13 @@ import requests
 import vk_api
 from dotenv import load_dotenv
 
+from exceptions import (
+    ApiResponseError,
+    EndpointError,
+    SendMessageError,
+    TokenError,
+)
+
 load_dotenv()
 
 
@@ -16,7 +23,8 @@ PRACTICUM_TOKEN = os.getenv('PRACTICUM_TOKEN')
 VK_TOKEN = os.getenv('VK_TOKEN')
 VK_USER_ID = os.getenv('VK_USER_ID')
 
-RETRY_PERIOD = 600
+RETRY_PERIOD_IN_SECONDS = 600
+RETRY_PERIOD = RETRY_PERIOD_IN_SECONDS
 ENDPOINT = 'https://practicum.yandex.ru/api/user_api/homework_statuses/'
 HEADERS = {'Authorization': f'OAuth {PRACTICUM_TOKEN}'}
 
@@ -30,22 +38,10 @@ HOMEWORK_VERDICTS = {
 logging.basicConfig(
     level=logging.DEBUG,
     format='%(asctime)s [%(levelname)s] %(message)s',
-    handlers=[logging.StreamHandler(sys.stdout)],
+    handlers=(logging.StreamHandler(sys.stdout),),
 )
 
 logger = logging.getLogger(__name__)
-
-
-class TokenError(Exception):
-    """Ошибка отсутствия токена."""
-
-
-class ApiResponseError(Exception):
-    """Ошибка запроса к API."""
-
-
-class EndpointError(Exception):
-    """Ошибка ответа API."""
 
 
 def check_tokens():
@@ -57,15 +53,15 @@ def check_tokens():
     }
 
     missing_tokens = [
-        f"'{token_name}'"
+        repr(token_name)
         for token_name, token_value in tokens.items()
         if not token_value
     ]
 
     if missing_tokens:
+        missing = ', '.join(missing_tokens)
         raise TokenError(
-            'Отсутствует обязательная переменная окружения: '
-            f'{", ".join(missing_tokens)}'
+            f'Отсутствует обязательная переменная окружения: {missing}'
         )
 
 
@@ -77,28 +73,33 @@ def send_message(vk, message):
             message=message,
             random_id=random.randint(0, 100000),
         )
-    except Exception as error:
-        logger.error(f'Сбой при отправке сообщения: {error}')
+    except (vk_api.exceptions.VkApiError, requests.RequestException) as error:
+        raise SendMessageError(f'Сбой при отправке сообщения: {error}')
     else:
         logger.debug(f'Сообщение отправлено: {message}')
 
 
 def get_api_answer(timestamp):
     """Делает запрос к API и возвращает ответ в виде словаря."""
+    params = {'from_date': timestamp}
     try:
         response = requests.get(
             ENDPOINT,
             headers=HEADERS,
-            params={'from_date': timestamp},
+            params=params,
             timeout=10,
         )
     except requests.RequestException as error:
-        raise ApiResponseError(f'Ошибка при запросе к API: {error}')
+        raise ApiResponseError(f'Ошибка при запросе к API: {error}') from error
 
     if response.status_code != HTTPStatus.OK:
+        status_code = response.status_code
+        response_text = response.text
         raise EndpointError(
             f'Эндпоинт {ENDPOINT} недоступен. '
-            f'Код ответа API: {response.status_code}'
+            f'Параметры запроса: {params}. '
+            f'Код ответа API: {status_code}. '
+            f'Ответ: {response_text}'
         )
     return response.json()
 
@@ -106,7 +107,10 @@ def get_api_answer(timestamp):
 def check_response(response):
     """Проверяет ответ API на соответствие документации."""
     if not isinstance(response, dict):
-        raise TypeError('Ответ API не является словарем.')
+        response_type = type(response).__name__
+        raise TypeError(
+            f'Ответ API не является словарем. Получен тип: {response_type}'
+        )
 
     if 'homeworks' not in response:
         raise KeyError('В ответе API отсутствует ключ "homeworks".')
@@ -114,8 +118,13 @@ def check_response(response):
     if 'current_date' not in response:
         raise KeyError('В ответе API отсутствует ключ "current_date".')
 
-    if not isinstance(response['homeworks'], list):
-        raise TypeError('Ключ "homeworks" в ответе API не является списком.')
+    homeworks = response['homeworks']
+    if not isinstance(homeworks, list):
+        homeworks_type = type(homeworks).__name__
+        raise TypeError(
+            'Ключ "homeworks" в ответе API не является списком. '
+            f'Получен тип: {homeworks_type}'
+        )
 
 
 def parse_status(homework):
@@ -154,24 +163,31 @@ def main():
 
     while True:
         try:
-            response = get_api_answer(timestamp)
-            check_response(response)
-            homeworks = response['homeworks']
-            if homeworks:
-                message = parse_status(homeworks[0])
-                send_message(vk, message)
-            else:
+            api_answer = get_api_answer(timestamp)
+            check_response(api_answer)
+            homeworks = api_answer['homeworks']
+            if not homeworks:
                 logger.debug('Нет новых статусов домашних работ.')
-            timestamp = response.get('current_date', timestamp)
+                continue
+            message = parse_status(homeworks[0])
+            send_message(vk, message)
+            timestamp = api_answer.get('current_date', timestamp)
         except Exception as error:
             message = f'Сбой в работе программы: {error}'
             logger.error(message)
 
-            if message != last_error_message:
-                send_message(vk, message)
-                last_error_message = message
-
-        time.sleep(RETRY_PERIOD)
+            if (
+                not isinstance(error, SendMessageError)
+                and message != last_error_message
+            ):
+                try:
+                    send_message(vk, message)
+                except SendMessageError as send_error:
+                    logger.error(send_error)
+                else:
+                    last_error_message = message
+        finally:
+            time.sleep(RETRY_PERIOD)
 
 
 if __name__ == '__main__':
